@@ -293,6 +293,42 @@ static ssize_t
 tcp_output_segment(uint32_t seq, uint32_t ack, uint8_t flg, uint16_t wnd,
                    const uint8_t *data, size_t len, ip_endp_t local, ip_endp_t remote)
 {
+    uint8_t buf[IP_PAYLOAD_SIZE_MAX] = {0};
+    struct tcp_hdr *hdr;
+    uint8_t hlen;
+    struct pseudo_hdr pseudo;
+    uint16_t psum;
+    uint16_t total;
+    char ep1[IP_ENDP_STR_LEN];
+    char ep2[IP_ENDP_STR_LEN];
+
+    hdr = (struct tcp_hdr*)buf;
+    hdr->src = local.port;
+    hdr->dst = remote.port;
+    hdr->seq = hton32(seq);
+    hdr->ack = hton32(ack);
+    hlen = sizeof(*hdr);
+    hdr->off = (hlen >> 2) <<4;
+    hdr -> flg = flg;
+    hdr->wnd = hton16(wnd);
+    hdr->sum =0;
+    hdr->up =0;
+    memcpy((uint8_t *)hdr+hlen,data,len);
+    pseudo.src = local.addr;
+    pseudo.dst = remote.addr;
+    pseudo.zero =0;
+    pseudo.protocol = IP_PROTOCOL_TCP;
+    total = hlen +len;
+    pseudo.len = hton16(total);
+    psum = ~cksum16((uint16_t *)&pseudo,sizeof(pseudo),0);
+    hdr->sum = cksum16((uint16_t *)hdr,total,psum);
+    debugf("%s => %s,len=%zu",ip_endp_ntop(local,ep1,sizeof(ep1)),ip_endp_ntop(remote,ep2,sizeof(ep2)),total);
+
+    tcp_print(buf,total);
+    if(ip_output(IP_PROTOCOL_TCP,buf,total,local.addr,remote.addr)== -1){
+        return -1;
+    }
+    return len;
 }
 
 /* rfc793 - section 3.9 [Event Processing > SEGMENT ARRIVES] */
