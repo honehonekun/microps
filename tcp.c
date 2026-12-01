@@ -357,19 +357,38 @@ tcp_segment_arrives(struct seg_info *seg, uint8_t flags, const uint8_t *data, si
         }
         return;
     }
+    debugf("desc=%d,state=%s",tcp_pcb_desc(pcb),tcp_state_ntoa(pcb->state));
     switch (pcb->state) {
     case TCP_STATE_LISTEN:
         /*
          * 1st check for an RST
          */
-
+        if(TCP_FLG_ISSET(flags,TCP_FLG_RST)){
+            return;
+        }
         /*
          * 2nd check for an ACK
          */
-
+        if(TCP_FLG_ISSET(flags,TCP_FLG_ACK)){
+            tcp_output_segment(seg->ack,0,TCP_FLG_RST,0,NULL,0,local,remote);
+            return;
+        }
         /*
          * 3rd check for an SYN
         */
+        if(TCP_FLG_ISSET(flags,TCP_FLG_SYN)){
+            pcb->local =local;
+            pcb->remote = remote;
+            pcb->rcv.wnd = sizeof(pcb->buf);
+            pcb->rcv.nxt = seg->seq +1;
+            pcb->irs = seg->seq;
+            pcb->iss = random();
+            tcp_output(pcb,TCP_FLG_SYN | TCP_FLG_ACK,NULL,0);
+            pcb->snd.nxt = pcb->iss +1;
+            pcb->snd.una = pcb->iss;
+            TCP_STATE_CHANGE(pcb,TCP_STATE_SYN_RECEIVED);
+            return;
+        }
 
         /*
          * 4th other text or control
@@ -424,6 +443,20 @@ tcp_segment_arrives(struct seg_info *seg, uint8_t flags, const uint8_t *data, si
     /*
      * 5th check the ACK field
      */
+    if(!TCP_FLG_ISSET(flags,TCP_FLG_ACK)){
+        return;
+    }
+    switch (pcb->state){
+        case TCP_STATE_SYN_RECEIVED:
+        if(pcb->snd.una < seg->ack && seg->ack <= pcb->snd.nxt){
+            TCP_STATE_CHANGE(pcb,TCP_STATE_ESTABLISHED);
+            sched_task_wakeup(&pcb->task);
+        }else{
+            tcp_output_segment(seg->ack,0,TCP_FLG_RST,0,NULL,0,local,remote);
+            return;
+        }
+        break;
+    }
 
     /*
      * 6th, check the URG bit (ignore)
